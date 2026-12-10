@@ -93,7 +93,5 @@ apprise_url =
 [update]
 #Do not change these values#
 updated = 1
-auto_update = 0
-update_date = Never
 config_version = 1.0
 req_version = 1.0

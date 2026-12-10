@@ -315,15 +315,6 @@ class PremConfig:
         self.web_login_enabled = prem_config.getboolean('security', 'login_enabled')
         self.web_username = prem_config.get('security', 'username')
         self.web_password = prem_config.get('security', 'password')
-        self.update_available = 0
-        self.update_localcommit = ''
-        self.update_diffcommit = ''
-        if os_arg == '--docker':
-            self.update_status = 'UI updates are not supported in docker'
-        else:
-            self.update_status = ''
-        self.update_date = prem_config.get('update', 'update_date')
-        self.auto_update = prem_config.getboolean('update', 'auto_update')
         self.prem_apikey = prem_config.get('premiumize', 'apikey')
         self.remove_cloud = prem_config.getboolean('downloads', 'remove_cloud')
         self.remove_cloud_delay = prem_config.getint('downloads', 'remove_cloud_delay')
@@ -528,78 +519,18 @@ def downloader_connection():
     return connection
 
 
-# Automatic update checker
-def check_update(auto_update=cfg.auto_update):
-    logger.debug('def check_update started')
-    time_job = scheduler.scheduler.get_job('check_update').next_run_time.replace(tzinfo=None)
-    time_now = datetime.now()
-    diff = time_job - time_now
-    diff = 21600 - diff.total_seconds()
-    if (diff > 120) or (cfg.update_status == ''):
+# JDownloader has its own update lifecycle, separate from Premiumizer.
+def check_jd_update():
+    if not cfg.jd_enabled:
+        return
+    try:
+        cfg.jd_update_available = cfg.jd_device.update.update_available()
+    except:
+        downloader_connection()
         try:
-            subprocess.check_call(['git', '-C', rootdir, 'fetch'])
+            cfg.jd_update_available = cfg.jd_device.update.update_available()
         except:
-            cfg.update_status = 'failed'
-            logger.error('Update failed: could not git fetch: %s', rootdir)
-        if cfg.update_status != 'failed':
-            cfg.update_localcommit = subprocess.check_output(
-                ['git', '-C', rootdir, 'log', '-n', '1', '--pretty=format:%h'], encoding='utf8').rstrip('\n')
-            local_branch = subprocess.check_output(['git', '-C', rootdir, 'rev-parse', '--abbrev-ref', 'HEAD'],
-                                                   encoding='utf8').rstrip('\n')
-            remote_commit = subprocess.check_output(
-                ['git', '-C', rootdir, 'log', '-n', '1', 'origin/' + local_branch, '--pretty=format:%h'],
-                encoding='utf8').rstrip('\n')
-
-            if cfg.update_localcommit != remote_commit:
-                cfg.update_diffcommit = subprocess.check_output(
-                    ['git', '-C', rootdir, 'log', '--oneline', local_branch + '..origin/' + local_branch],
-                    encoding='utf8').rstrip('\n')
-
-                cfg.update_available = 1
-                cfg.update_status = 'Update Available !!'
-                if auto_update:
-                    for task in tasks:
-                        if task.local_status == ('downloading' or 'queued' or 'failed: download'):
-                            scheduler.scheduler.reschedule_job('check_update', trigger='interval', minutes=30)
-                            logger.info(
-                                'Tried to update but downloads are not done or failed, trying again in 30 minutes')
-                            cfg.update_status = \
-                                'Update available, but not yet installed because downloads are not done or failed'
-                            return
-                    update_self()
-            else:
-                cfg.update_status = 'No update available --- last time checked: ' + datetime.now().strftime(
-                    "%d-%m %H:%M:%S") + ' --- last time updated: ' + cfg.update_date
-        if cfg.jd_enabled:
-            try:
-                cfg.jd_update_available = cfg.jd_device.update.update_available()
-            except:
-                downloader_connection()
-                try:
-                    cfg.jd_update_available = cfg.jd_device.update.update_available()
-                except:
-                    logger.error('JDownloader update check failed')
-    scheduler.scheduler.reschedule_job('check_update', trigger='interval', hours=6)
-
-
-# noinspection PyProtectedMember
-def update_self():
-    logger.debug('def update_self started')
-    logger.info('Update - will restart')
-    cfg.update_date = datetime.now().strftime("%d-%m %H:%M:%S")
-    prem_config.set('update', 'update_date', cfg.update_date)
-    with open(os.path.join(ConfDir, 'settings.cfg'), 'w') as configfile:
-        prem_config.write(configfile)
-    db.close()
-    socketio.stop()
-    if os_arg == '--windows':
-        subprocess.call(['python', os.path.join(runningdir, 'utils.py'), '--update', '--windows'])
-        os._exit(1)
-    else:
-        subprocess.Popen(['python', os.path.join(runningdir, 'utils.py'), '--update', '--none'],
-                         shell=False,
-                         close_fds=True)
-        os._exit(1)
+            logger.error('JDownloader update check failed')
 
 
 # noinspection PyProtectedMember
@@ -2353,12 +2284,6 @@ def settings():
         elif 'Shutdown' in request.form.values():
             gevent.spawn_later(1, shutdown)
             return 'Shutting down...'
-        elif 'Check for update' in request.form.values():
-            if not os_arg == '--docker':
-                check_update(0)
-        elif 'Update Premiumizer' in request.form.values():
-            gevent.spawn_later(1, update_self)
-            return 'Updating, please try and refresh the page in a few seconds...'
         elif 'Update JDownloader' in request.form.values():
             try:
                 cfg.jd_device.update.restart_and_update()
@@ -2439,10 +2364,6 @@ def settings():
                 prem_config.set('notifications', 'email_encryption', '1')
             else:
                 prem_config.set('notifications', 'email_encryption', '0')
-            if request.form.get('auto_update'):
-                prem_config.set('update', 'auto_update', '1')
-            else:
-                prem_config.set('update', 'auto_update', '0')
             if request.form.get('apprise_enabled'):
                 prem_config.set('notifications', 'apprise_enabled', '1')
             else:
@@ -2785,9 +2706,9 @@ if __name__ == '__main__':
         scheduler.scheduler.add_job(update, 'interval', id='update',
                                     seconds=active_interval, replace_existing=True, max_instances=1, coalesce=True)
         reschedule_remove_cloud_jobs()
-        if not os_arg == '--docker':
-            scheduler.scheduler.add_job(check_update, 'interval', id='check_update', seconds=1, replace_existing=True,
-                                        max_instances=1, coalesce=True)
+        scheduler.scheduler.add_job(check_jd_update, 'interval', id='check_jd_update', hours=6,
+                                    next_run_time=datetime.now() + timedelta(seconds=1), replace_existing=True,
+                                    max_instances=1, coalesce=True)
         if cfg.watchdir_enabled:
             gevent.spawn_later(2, watchdir)
         socketio.run(app, host=prem_config.get('global', 'bind_ip'), port=prem_config.getint('global', 'server_port'),
