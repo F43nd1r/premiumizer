@@ -696,7 +696,7 @@ class MyHandler(events.PatternMatchingEventHandler):
             scheduler.scheduler.get_job('walk_watchdir').pause()
         failed = 0
         name2 = ''
-        if event.event_type == 'created' and event.is_directory is False:
+        if event.event_type in ('created', 'closed') and event.is_directory is False:
             gevent.sleep(10)
             watchdir_file = event.src_path
             if not os.path.isfile(watchdir_file):
@@ -815,6 +815,9 @@ class MyHandler(events.PatternMatchingEventHandler):
     def on_created(self, event):
         self.process(event)
 
+    def on_closed(self, event):
+        self.process(event)
+
 
 def get_watchdir_category(watchdir_file):
     """Return the configured category for a file's relative watchdir path."""
@@ -862,6 +865,7 @@ prem_session = requests.Session()
 last_email = {'time': datetime.now() - timedelta(days=1), 'subject': ""}
 jd_packages = {'time': datetime.now(), 'packages': []}
 watchdog_handler = MyHandler()
+watchdog_observer = None
 
 
 #
@@ -1664,14 +1668,15 @@ def download_task(task):
                 else:
                     task.update(eta='Seeding', speed='', dlsize='', local_status='finished_seeding', progress=99)
             elif cfg.remove_cloud_delay != 0 and task.type != 'Filehost':
+                delete_at = datetime.now() + timedelta(hours=cfg.remove_cloud_delay)
                 scheduler.scheduler.add_job(delete_task, args=(task.id,), name=task.name, id=task.name,
                                             misfire_grace_time=7200, coalesce=False, jobstore='remove_cloud',
-                                            replace_existing=True,
-                                            next_run_time=(datetime.now() + timedelta(hours=cfg.remove_cloud_delay)))
-                time = (scheduler.scheduler.get_job(task.name).next_run_time.replace(tzinfo=None) - datetime.now())
+                                            replace_existing=True, next_run_time=delete_at)
+                time = delete_at - datetime.now()
                 time = str(time).split('.', 2)[0]
                 task.update(eta='Deleting from the cloud in' + time, speed='', dlsize='',
-                            local_status='finished_waiting', progress=99)
+                            local_status='finished_waiting', progress=99, delete_at=delete_at)
+                persist_task(task)
             else:
                 delete_task(task.id)
     else:
@@ -1858,7 +1863,7 @@ def parse_tasks(transfers):
                         elif cfg.download_all:
                             task.update(name=name, cloud_status=transfer['status'], category='default')
                     if task.category in cfg.download_categories:
-                        if not task.local_status == ('queued' or 'downloading'):
+                        if task.local_status not in ('queued', 'downloading'):
                             task.update(name=name, cloud_status=transfer['status'], local_status='queued',
                                         folder_id=folder_id,
                                         file_id=file_id, dlsize='')
@@ -1906,12 +1911,23 @@ def parse_tasks(transfers):
                 else:
                     task.update(name=name, cloud_status=transfer['status'], eta=eta)
             elif task.local_status == 'finished_waiting':
-                try:
-                    time = (scheduler.scheduler.get_job(task.name).next_run_time.replace(tzinfo=None) - datetime.now())
-                    time = str(time).split('.', 2)[0]
-                    task.update(name=name, cloud_status=transfer['status'], eta='Deleting from cloud in: ' + time)
-                except:
-                    delete_task(task.id)
+                if task.delete_at is not None:
+                    remaining = task.delete_at - datetime.now()
+                    if remaining.total_seconds() <= 0:
+                        delete_task(task.id)
+                    else:
+                        time = str(remaining).split('.', 2)[0]
+                        task.update(name=name, cloud_status=transfer['status'],
+                                    eta='Deleting from cloud in: ' + time)
+                else:
+                    # Preserve the old scheduler-based behavior for tasks that were
+                    # already waiting when the persisted deadline was introduced.
+                    try:
+                        time = (scheduler.scheduler.get_job(task.name).next_run_time.replace(tzinfo=None) - datetime.now())
+                        time = str(time).split('.', 2)[0]
+                        task.update(name=name, cloud_status=transfer['status'], eta='Deleting from cloud in: ' + time)
+                    except:
+                        delete_task(task.id)
             task.update(name=name, cloud_status=transfer['status'], folder_id=folder_id, file_id=file_id)
         id_online.append(task.id)
         task.callback = None
@@ -2199,13 +2215,39 @@ def load_tasks():
             task.update(local_status=None)
 
 
+def reschedule_remove_cloud_jobs():
+    """Restore pending cloud-removal jobs from their persisted task deadlines."""
+    for task in tasks:
+        if task.local_status != 'finished_waiting' or task.delete_at is None:
+            continue
+
+        if task.delete_at <= datetime.now():
+            logger.info('remove_cloud delay elapsed while app was offline for: %s', task.name)
+            delete_task(task.id)
+            continue
+
+        scheduler.scheduler.add_job(delete_task, args=(task.id,), name=task.name, id=task.name,
+                                    misfire_grace_time=7200, coalesce=False, jobstore='remove_cloud',
+                                    replace_existing=True, next_run_time=task.delete_at)
+
+
 def watchdir():
+    global watchdog_observer
+    if watchdog_observer is not None:
+        try:
+            if watchdog_observer.is_alive():
+                watchdog_observer.stop()
+                watchdog_observer.join()
+        except Exception as e:
+            logger.error('Could not stop previous watchdog observer: %s', e)
+        watchdog_observer = None
+
     try:
-        global watchdog_handler
         logger.debug('Initializing watchdog')
         observer = Observer()
         observer.schedule(watchdog_handler, path=cfg.watchdir_location, recursive=True)
         observer.start()
+        watchdog_observer = observer
         logger.debug('Initializing watchdog complete')
         if cfg.watchdir_walk_enabled:
             scheduler.scheduler.add_job(walk_watchdir, 'interval', id='walk_watchdir', seconds=active_interval,
@@ -2213,7 +2255,8 @@ def watchdir():
         else:
             walk_watchdir()
 
-    except:
+    except Exception as e:
+        logger.error('Could not initialize watchdog observer: %s', e)
         raise
 
 
@@ -2760,7 +2803,7 @@ def change_category(message):
                         dlext=dlext, dlext_blacklist=dlext_blacklist, delsample=delsample, dlnzbtomedia=dlnzbtomedia)
             if cfg.download_enabled:
                 if task.category in cfg.download_categories:
-                    if not task.local_status == ('queued' or 'downloading'):
+                    if task.local_status not in ('queued', 'downloading'):
                         task.update(local_status='queued')
                         gevent.sleep(3)
                         scheduler.scheduler.add_job(download_task, args=(task,), name=task.name, id=task.id,
@@ -2792,6 +2835,7 @@ if __name__ == '__main__':
         scheduler.start()
         scheduler.scheduler.add_job(update, 'interval', id='update',
                                     seconds=active_interval, replace_existing=True, max_instances=1, coalesce=True)
+        reschedule_remove_cloud_jobs()
         if not os_arg == '--docker':
             scheduler.scheduler.add_job(check_update, 'interval', id='check_update', seconds=1, replace_existing=True,
                                         max_instances=1, coalesce=True)

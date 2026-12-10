@@ -2,6 +2,10 @@ import time
 
 
 class DownloadTask:
+    # Older shelved tasks are unpickled without __init__, so keep a class default
+    # for tasks persisted before delete_at was introduced.
+    delete_at = None
+
     def __init__(self, callback, id, folder_id, size, name, category, dldir, dlext, dlext_blacklist, delsample, dlnzbtomedia, type):
         self.progress = None
         self.speed = None
@@ -28,6 +32,7 @@ class DownloadTask:
         self.dlsize = ''
         self.type = type
         self.download_list = []
+        self.delete_at = None
 
     def update(self, **kwargs):
         self.previous_timestamp = self.timestamp
@@ -48,6 +53,8 @@ class DownloadTask:
             self.speed = kwargs.get('speed')
         if 'eta' in kwargs:
             self.eta = kwargs.get('eta')
+        if 'delete_at' in kwargs:
+            self.delete_at = kwargs.get('delete_at')
         if 'category' in kwargs:
             self.category = kwargs.get('category')
         if 'dldir' in kwargs:
