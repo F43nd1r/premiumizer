@@ -77,7 +77,7 @@ Open services.msc & edit Premiumizer service to logon using your account that is
 
 ## Manual Installation
 
-Required: Git & Python 3 (with pip)
+Required: Git & Python 3.10+ (with pip)
 
 ### Windows
 
