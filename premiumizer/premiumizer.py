@@ -1961,6 +1961,16 @@ def get_task(id, name=None):
     return None
 
 
+def persist_task(task):
+    callback = task.callback
+    task.callback = None
+    try:
+        db[task.id] = task
+        db.sync()
+    finally:
+        task.callback = callback
+
+
 # noinspection PyUnboundLocalVariable
 def get_cat_var(category):
     logger.debug('def get_cat_var started')
@@ -2761,6 +2771,7 @@ def change_category(message):
                     dlext_blacklist=dlext_blacklist, delsample=delsample, dlnzbtomedia=dlnzbtomedia)
         logger.info('Task: %s -- id: %s -- Category set to: %s', task.name, task.id, task.category)
         scheduler.scheduler.reschedule_job('update', trigger='interval', seconds=1)
+    persist_task(task)
 
 
 # start the server with the 'run()' method
