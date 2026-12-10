@@ -21,7 +21,6 @@ __pycache__/
 
 # Distribution / packaging
 .Python
-nzbtomedia/autoProcessMedia.cfg
 env/
 build/
 develop-eggs/

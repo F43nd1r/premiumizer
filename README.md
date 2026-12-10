@@ -5,7 +5,6 @@ Premiumizer is a download management tool for premiumize.me cloud downloads, whi
 - Web interface to manage premiumize.me downloads: cloud Torrent & Nzb and Filehosts links
 - Category based automatic downloader of finished cloud tasks to local file system
 - Picks up new taks through black hole
-- Integrates with nzbToMedia (post processing)
 
 Enjoying it so far? Great! If you want to show your appreciation, feel free to:
 
@@ -20,8 +19,6 @@ Premiumize.me combines anonymous cloud torrent downloads, usenet and premium hos
 
 Premiumizer will monitor download tasks on premiumize.me.
 Once the download in the cloud finishes and the download task has a category that needs to be automatically downloaded premiumizer will start downloading all the files to your local computer where premiumizer is running. Download tasks without a category will not be automatically downloaded locally. Categories can be setup through the web interface's setup page.
-
-When enabled, premiumizer can inform nzbToMedia whenever the local download is finished.
 
 ## Web Interface
 

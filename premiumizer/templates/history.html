@@ -11,7 +11,6 @@
             <th>Type</th>
             <th>Downloaded</th>
             <th>Deleted</th>
-            <th>nzbToMedia</th>
             <th>Email</th>
             <th class="col-md-1 text-center">Info</th>
         </tr>
@@ -33,15 +32,6 @@
                     <TD class="c6 vert-align"><span class="label label-status label-success">SUCCESS</span></TD>
                 {% elif item.deleted == '0' %}
                     <TD class="c6 vert-align"><span class="label label-status label-danger">FAILED</span></TD>
-                {% else %}
-                    <TD class="c5 vert-align"><span class="label label-status label-default">N/A</span></TD>
-                {% endif %}
-                {% if item.nzbtomedia == '1' %}
-                    <TD class="c7 vert-align text-center"><span class="label label-status label-success">SUCCESS</span>
-                    </TD>
-                {% elif item.nzbtomedia == '0' %}
-                    <TD class="c7 vert-align text-center"><span class="label label-status label-danger">FAILED</span>
-                    </TD>
                 {% else %}
                     <TD class="c5 vert-align"><span class="label label-status label-default">N/A</span></TD>
                 {% endif %}
